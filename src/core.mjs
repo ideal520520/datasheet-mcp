@@ -37,6 +37,23 @@ export async function ensurePdf(ident, opts = {}) {
     return { pdf, meta: cached, reused: true };
   }
 
+  // 手动指定 PDF 地址：立创没挂手册时（国产芯片常见），由使用者提供厂商 PDF 链接
+  if (opts.url) {
+    const got = await fetchFirstAvailable([{ url: opts.url, tier: 0 }], pdf);
+    const buf = await fs.readFile(pdf);
+    const probe = await runEngine("probe", pdf, {});
+    const meta = {
+      ident, key, lcsc: isLcsc(ident) ? String(ident).toUpperCase() : null,
+      mpn: ident, brand: null, package: null, describe: null, category: "unknown",
+      source_url: got.url, source_tier: 0, mpn_verified: null,
+      bytes: got.bytes, sha256: sha256(buf), pages: probe.pages,
+      is_scanned: probe.is_scanned, pdf_title: probe.metadata?.title ?? null,
+      fetched_at: new Date().toISOString(), pdf_path: pdf, manual: true,
+    };
+    await writeMeta(key, meta);
+    return { pdf, meta, reused: false };
+  }
+
   let lcsc = isLcsc(ident) ? String(ident).toUpperCase() : null;
   let info = null;
   if (!lcsc) {

@@ -83,10 +83,10 @@ server.tool(
 
 server.tool(
   "ds_fetch",
-  "下载指定器件的数据手册并记录来源、SHA256、页码；同一型号只下一次。ident 可为 C 编号或型号。",
-  { ident: z.string(), force: z.boolean().optional() },
-  safe(async ({ ident, force }) => {
-    const { meta, reused } = await ensurePdf(ident, { force: !!force });
+  "下载指定器件的数据手册并记录来源、SHA256、页码；同一型号只下一次。ident 可为 C 编号或型号；立创没挂手册时可用 url 直接指定厂商 PDF。",
+  { ident: z.string(), force: z.boolean().optional(), url: z.string().optional() },
+  safe(async ({ ident, force, url }) => {
+    const { meta, reused } = await ensurePdf(ident, { force: !!force, url });
     return txt({ reused, ...meta });
   }),
 );

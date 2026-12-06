@@ -29,7 +29,8 @@ SECTION_PATTERNS = [
     ("recommended", r"recommended\s+operating\s+conditions?|建议运行条件|推荐工作条件"),
     ("electrical",  r"(dc\s+)?electrical\s+(characteristics|specifications)|电气特性"),
     ("thermal",     r"thermal\s+(information|characteristics|resistance)|热性能信息|热阻"),
-    ("pinout",      r"pin\s+(configuration|functions?|descriptions?|assignments?|outline)|terminal\s+(configuration|functions?)|引脚配置|引脚功能|引脚说明|管脚"),
+    ("spec",        r"specifications?|electrical\s+specifications?|技术规格|规格书"),
+    ("pinout",      r"pin\s+(configurations?|functions?|descriptions?|assignments?|outline)|terminal\s+(configurations?|functions?)|引脚配置|引脚功能|引脚说明|管脚"),
     ("app",         r"typical\s+applications?|application\s+and\s+implementation|applications?\s+information|典型应用|应用和实现|应用信息|参考电路"),
     ("layout",      r"layout|布局"),
     ("package",     r"package\s+(outline|information|mechanical)|封装信息|封装外形|机械图"),
@@ -323,6 +324,35 @@ def toc_sections(doc):
     return items
 
 
+def parse_dot_leader_toc(doc, max_pages=5):
+    """老式手册（Maxim/ADI/部分国产）没有 PDF 目录，但正文前几页有"标题....页码"的点线目录。"""
+    for pno in range(min(doc.page_count, max_pages)):
+        entries = []
+        for ln in page_text(doc, pno).splitlines():
+            m = re.match(r"^(.+?)[\s.·]{4,}\s*(\d{1,3})\s*$", ln.strip())
+            if not m:
+                continue
+            title = norm(m.group(1)).strip(" .")
+            page = int(m.group(2))
+            if len(title) >= 4 and 1 <= page <= doc.page_count:
+                entries.append((title, page - 1))
+        if len(entries) >= 3:
+            out = []
+            for title, pg in entries:
+                key = None
+                low = title.lower()
+                for k, pat in SECTION_PATTERNS:
+                    if re.search(pat, low):
+                        key = k
+                        break
+                out.append({"key": key, "title": title, "page": pg, "level": 1, "y0": None, "end_page": pg})
+            for idx, s in enumerate(out):
+                nxt = next((x["page"] for x in out[idx + 1:] if x["page"] > s["page"]), None)
+                s["end_page"] = (nxt - 1) if nxt else min(doc.page_count - 1, s["page"] + 2)
+            return out
+    return []
+
+
 def sections_from_text(doc, max_pages=10):
     """无内置目录时（扫描件/小手册），按页首行正则猜章节，构造伪目录。"""
     out = []
@@ -331,7 +361,7 @@ def sections_from_text(doc, max_pages=10):
         if not txt.strip():
             continue
         lines = [ln.strip() for ln in txt.split("\n") if ln.strip()]
-        for ln in lines[:12]:
+        for ln in lines[:40]:
             if len(ln) > 90 or ln.count(".") >= 6:
                 continue
             low = norm(ln).lower()
@@ -346,19 +376,25 @@ def sections_from_text(doc, max_pages=10):
     return out
 
 
+def all_sections(doc):
+    """统一的章节来源：PDF 内置目录 -> 点线目录 -> 页首行推断。"""
+    return toc_sections(doc) or parse_dot_leader_toc(doc) or sections_from_text(doc)
+
+
 def section_tables(doc, sec, items):
     """抽取某章节范围内（可能跨多页）的全部表格，按页序返回。"""
     out = []
     for pno in range(sec["page"], min(sec["end_page"], doc.page_count - 1) + 1):
         page = doc.load_page(pno)
-        if pno == sec["page"] and sec["y0"] is not None:
-            y0 = sec["y0"]
-            later = [s["y0"] for s in items
-                     if s["page"] == pno and s["y0"] is not None and s["y0"] > y0]
+        sec_y = sec.get("y0")
+        if pno == sec["page"] and sec_y is not None:
+            y0 = sec_y
+            later = [s.get("y0") for s in items
+                     if s.get("page") == pno and s.get("y0") is not None and s["y0"] > y0]
             y1 = min(later) if later else page.rect.height
         else:
             y0, y1 = 0.0, page.rect.height
-        for tb in extract_tables(page):
+        for tb in extract_tables(page):  # 章节范围内的表格
             if y0 - 2 <= tb["y0"] < y1 + 2:
                 out.append({"rows": tb["rows"], "page": pno, "y0": tb["y0"]})
     return out
@@ -370,7 +406,9 @@ def merge_tables(tables):
     for tb in tables:
         if merged:
             last = merged[-1]
-            same_page_next = tb["page"] == last["page"] and tb["y0"] > last["y0"]
+            # 同页的多个表通常是"绝对最大值/ESD/推荐条件"等独立表，不合并；
+            # 只合并跨页续表（页邻接），避免把不同章节的数据混成一张表。
+            same_page_next = False
             next_page = tb["page"] == last["page"] + 1
             if same_page_next or next_page:
                 if header_compatible(last["rows"], tb["rows"]):
@@ -381,7 +419,7 @@ def merge_tables(tables):
                     last["rows"].extend(tb["rows"])
                     last["pages"].append(tb["page"])
                     continue
-        merged.append({"rows": list(tb["rows"]), "page": tb["page"], "pages": [tb["page"]]})
+        merged.append({"rows": list(tb["rows"]), "page": tb["page"], "y0": tb["y0"], "pages": [tb["page"]]})
     return merged
 
 
@@ -414,6 +452,9 @@ def cmd_outline(doc, args):
     items = toc_sections(doc)
     if items:
         return {"ok": True, "source": "pdf_toc", "sections": items}
+    items = parse_dot_leader_toc(doc)
+    if items:
+        return {"ok": True, "source": "dot_leader_toc", "sections": items}
     items = sections_from_text(doc, int(args.get("max_pages") or 10))
     return {"ok": True, "source": "text_scan" if items else "none", "sections": items,
             "hint": "该 PDF 无内置目录，已按页首行推断；扫描件会触发 OCR，可用 max_pages 限制页数"}
@@ -480,7 +521,7 @@ def looks_like_header_row(row):
 
 def cmd_pinout(doc, args):
     limit = int(args.get("limit") or 200)
-    items = toc_sections(doc)
+    items = all_sections(doc)
     pin = next((s for s in items if s["key"] == "pinout"), None)
     if not pin:
         best = None
@@ -501,7 +542,7 @@ def cmd_pinout(doc, args):
 
     package = (args.get("package") or "").strip()
     pins, tables_dump, packages = [], [], []
-    for tb in merge_tables(section_tables(doc, pin, items)):
+    for tb in merge_tables(section_tables(doc, pin, items)):  # 引脚表跨页合并
         rows = tb["rows"]
         if len(rows) < 2:
             continue
@@ -600,15 +641,19 @@ def split_slots(row, ci):
 
 def cmd_params(doc, args):
     max_rows = int(args.get("max_rows") or 120)
-    items = toc_sections(doc)
-    wanted = [s for s in items if s["key"] in ("absmax", "esd", "recommended", "electrical", "thermal")]
+    items = all_sections(doc)
+    wanted = [s for s in items if s["key"] in ("absmax", "esd", "recommended", "electrical", "thermal", "spec")]
 
     if not wanted:
-        # 无目录（小型分立器件手册）：按文本定位电气特性页
+        # 无目录或章节识别失败：按文本找电气特性页
         for i in range(doc.page_count):
-            if re.search(r"electrical\s+characteristics|电气特性|最大额定", page_text(doc, i), re.I):
+            if re.search(r"electrical\s+(characteristics|specifications)|电气特性|最大额定| Absolute Maximum", page_text(doc, i), re.I):
                 wanted = [{"title": "Electrical Characteristics", "page": i, "end_page": i, "y0": None, "key": "electrical"}]
                 break
+    if not wanted:
+        # 最后一档：直接抽前 2 页的表格（一页式规格书常见）
+        wanted = [{"title": "page %d tables" % (i + 1), "page": i, "end_page": i, "y0": None, "key": "spec"}
+                  for i in range(min(doc.page_count, 2))]
     if not wanted:
         return {"ok": False, "error": "no parameter section found"}
 
@@ -616,10 +661,18 @@ def cmd_params(doc, args):
     for sec in wanted:
         for tb in merge_tables(section_tables(doc, sec, items)):
             rows = tb["rows"]
-            header = [norm(c) for c in rows[0]]
-            low = [h.lower() for h in header]
-            if not any(re.search(r"^(min|max|typ|nom)$|unit|value|最小值|最大值|典型值|单位", h) for h in low):
+            # 表头不一定在第 0 行（国产规格书常在第 2~3 行），在前 4 行里找
+            hdr = -1
+            for i, r in enumerate(rows[:4]):
+                low = [norm(c).lower() for c in r]
+                if any(re.search(r"^(min|max|typ|nom|最小值|最大值|典型值|单位|unit|value)$", h) for h in low):
+                    hdr = i
+                    break
+            if hdr < 0:
                 continue
+            header = [norm(c) for c in rows[hdr]]
+            low = [h.lower() for h in header]
+            rows = [rows[hdr]] + rows[hdr + 1:]
             ci = {"min": None, "typ": None, "max": None, "value": None, "unit": None, "cond": None}
             for j, h in enumerate(low):
                 if h in ("min", "最小值"):
@@ -664,7 +717,7 @@ def cmd_section(doc, args):
     key = args.get("key")
     title_like = (args.get("title") or "").lower()
     max_chars = int(args.get("max_chars") or 6000)
-    items = toc_sections(doc) or sections_from_text(doc)
+    items = all_sections(doc)
     sec = None
     if key:
         sec = next((s for s in items if s["key"] == key), None)
@@ -683,7 +736,7 @@ def cmd_section(doc, args):
 
 
 def cmd_app(doc, args):
-    items = toc_sections(doc)
+    items = all_sections(doc)
     apps = [s for s in items if s["key"] == "app"]
     app = next((s for s in apps if re.search(r"typical|典型", s["title"], re.I)), None) or (apps[0] if apps else None)
     if not app:
