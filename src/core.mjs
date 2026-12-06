@@ -79,25 +79,42 @@ export async function ensurePdf(ident, opts = {}) {
     return false;
   };
 
+  // 取信原则：来源决定可信度，型号匹配只作提示。
+  // 器件页面/立创手册页挂出来的 PDF 就是该器件的手册——多型号、多封装常共用一份，
+  // 不能因为正文里没出现完整型号就判它不是（例：AC7006F 系列手册覆盖 AC7006F8）。
   let got = null;
-  if (links.length) {
+  let sourceTrust = null;
+
+  const trusted = links.filter((l) => l.tier <= 4);
+  if (trusted.length) {
     try {
-      got = await fetchFirstAvailable(links, pdf, verify);
-    } catch { /* 常规源全失败，走网络兜底 */ }
+      got = await fetchFirstAvailable(trusted, pdf, null); // 器件页面来源：直接接受
+      sourceTrust = got.tier <= 4 ? "device_page" : "web_search";
+    } catch { /* 下载失败才继续找 */ }
   }
-  // 兜底：搜索引擎找厂商 PDF + 立创 datasheet 预览页（国产芯片常见）
-  if (!got || got.verified === false) {
+
+  // 兜底：Bing 搜到的立创手册页（tier 4，仍属器件页面）+ 厂商 PDF（tier 5，需校验）
+  if (!got) {
     const web = await webSearchLinks(wantMpn);
-    const extra = [...web.pdfs.map((url) => ({ url, tier: 5 }))];
+    const extra = [];
     for (const pg of web.lcscPages) extra.push(...(await lcscDatasheetPagePdf(pg)));
+    extra.push(...web.pdfs.map((url) => ({ url, tier: 5 })));
+    extra.sort((a, b) => a.tier - b.tier);
     if (extra.length) {
       try {
-        got = await fetchFirstAvailable(extra, pdf, verify);
+        got = await fetchFirstAvailable(extra, pdf, verify); // 搜索来源：必须自证型号
+        sourceTrust = got.tier <= 4 ? "device_page" : "web_search";
       } catch { /* 保持原结果 */ }
     }
   }
   if (!got) throw new Error("未找到可下载的 datasheet：" + (info?.mpn || ident) + "（详情页、立创手册页、网络搜索均失败）");
   const buf = await fs.readFile(pdf);
+
+  // 型号匹配只做记录，不用于否决来源
+  let mpnMatch = null;
+  try {
+    mpnMatch = await verify(pdf);
+  } catch { /* 校验失败不影响结果 */ }
   const probe = await runEngine("probe", pdf, {});
 
   const meta = {
@@ -109,7 +126,10 @@ export async function ensurePdf(ident, opts = {}) {
     category: classify({ mpn: info?.mpn, describe: info?.describe, library: info?.library }).category,
     source_url: got.url,
     source_tier: got.tier,
-    mpn_verified: got.verified ?? null,
+    source_trust: sourceTrust,
+    mpn_verified: got.verified ?? mpnMatch,
+    mpn_match: mpnMatch,
+    mpn_basis: "来源优先：器件页面的手册直接采用；mpn_match 仅为提示，不代表手册归属错误",
     bytes: got.bytes,
     sha256: sha256(buf),
     pages: probe.pages,

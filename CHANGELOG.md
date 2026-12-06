@@ -2,6 +2,13 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.3.4] - 2026-12-06
+
+### Changed
+- **取信原则改为"来源优先"**：器件页面（JLC 详情页 / LCSC 商品页 / 立创 datasheet 预览页）挂出的手册直接采用，不再因为正文没有完整型号而换源
+- `mpn_match` 从"否决条件"降级为"提示字段"；新增 `source_trust`（device_page / web_search）与 `mpn_basis`
+- 立创 `/datasheet/` 预览页的 PDF 归为 tier 4（器件页面来源），搜索引擎直出 PDF 为 tier 5（需自证）
+
 ## [0.3.3] - 2026-12-06
 
 ### Added

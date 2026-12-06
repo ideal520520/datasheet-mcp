@@ -172,7 +172,8 @@ export async function lcscDatasheetPagePdf(pageUrl) {
     if (!res.ok) return [];
     const html = await res.text();
     const raw = [...new Set(html.match(/https?:\/\/atta\.szlcsc\.com\/[^"'\s<>]+?\.pdf/g) || [])];
-    return raw.slice(0, 2).map((url) => ({ url, tier: 5 }));
+    // tier 4：来自该器件自己的立创手册页，归属明确，属于"器件页面来源"
+    return raw.slice(0, 2).map((url) => ({ url, tier: 4 }));
   } catch {
     return [];
   }
