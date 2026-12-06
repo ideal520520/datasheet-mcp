@@ -1,6 +1,6 @@
 {
   "name": "datasheet-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MCP server for datasheet retrieval and evidence extraction: search parts, fetch datasheets, extract pinout / key parameters / typical application with page-level citations.",
   "type": "module",
   "main": "src/server.mjs",
@@ -17,6 +17,7 @@
     "src/",
     "README.md",
     "LICENSE",
+    "CHANGELOG.md",
     "mcp.json.example"
   ],
   "engines": {
@@ -35,13 +36,14 @@
     "easyeda",
     "lcsc"
   ],
-  "author": "",
+  "author": "ideal520520",
   "repository": {
     "type": "git",
-    "url": "https://github.com/<your-name>/datasheet-mcp.git"
+    "url": "https://github.com/ideal520520/datasheet-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/<your-name>/datasheet-mcp/issues"
+    "url": "https://github.com/ideal520520/datasheet-mcp/issues"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "homepage": "https://github.com/ideal520520/datasheet-mcp#readme"
 }

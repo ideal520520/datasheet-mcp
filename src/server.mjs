@@ -12,11 +12,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { searchJlc } from "./sources.mjs";
+import { searchJlc, easyedaPartInfo } from "./sources.mjs";
 import { ensurePdf, pickKeyParams, runEngine, RENDER_DIR } from "./core.mjs";
 import { planBom } from "./policy.mjs";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const server = new McpServer({ name: "datasheet-mcp", version: VERSION });
 
 const txt = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
@@ -38,6 +38,17 @@ server.tool(
   "按型号/关键词检索元件库，返回立创 C 编号、封装、库存、单价。用于选型初筛。",
   { query: z.string(), limit: z.number().int().min(1).max(30).optional() },
   safe(async ({ query, limit }) => txt(await searchJlc(query, limit ?? 10))),
+);
+
+server.tool(
+  "ds_part_info",
+  "从 EasyEDA 专业版器件库读取结构化信息（参数描述/厂商/封装/符号）。需要 EDA 与 daemon 运行；失败返回 available=false。",
+  { ident: z.string() },
+  safe(async ({ ident }) => {
+    const info = await easyedaPartInfo(ident);
+    if (!info) return txt({ available: false, reason: "EasyEDA 未连接或该器件不在库中", ident });
+    return txt({ available: true, ...info });
+  }),
 );
 
 server.tool(

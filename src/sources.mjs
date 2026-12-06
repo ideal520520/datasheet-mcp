@@ -4,6 +4,10 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const JLC_SEARCH = "https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList";
@@ -78,6 +82,38 @@ export async function downloadPdf(url, dest) {
   }
   await fs.writeFile(dest, buf);
   return buf.length;
+}
+
+/**
+ * 从 EasyEDA 专业版库里查器件信息（结构化参数描述、厂商、封装）。
+ * 需要 EasyEDA 与 easyeda-agent daemon 在运行；失败时返回 null，不阻塞主流程。
+ */
+export async function easyedaPartInfo(lcsc) {
+  if (!/^C\d{3,}$/i.test(String(lcsc))) return null;
+  try {
+    const { stdout } = await execFileAsync(
+      process.env.EDA_CLI || "easyeda",
+      ["lib", "by-lcsc", "--lcsc", String(lcsc)],
+      { timeout: 12000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+    );
+    const start = stdout.indexOf("{");
+    const end = stdout.lastIndexOf("}");
+    if (start < 0 || end < 0) return null;
+    const json = JSON.parse(stdout.slice(start, end + 1));
+    const c = json?.result?.components?.[0];
+    if (!c) return null;
+    return {
+      lcsc: c.lcsc,
+      mpn: c.manufacturerId || c.name,
+      manufacturer: c.manufacturer,
+      description: c.description,
+      footprint: c.footprintName,
+      symbol: c.symbolName,
+      library: c.libraryUuid,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** LCSC 国际站商品页里托管的原始 PDF（国内可直连，作为厂商之外的兜底） */

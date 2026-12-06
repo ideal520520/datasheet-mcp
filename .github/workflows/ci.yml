@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  mcp-protocol:
+    name: MCP 协议与语法检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: JS 语法检查
+        run: |
+          for f in src/*.mjs test/*.mjs; do node --check "$f"; done
+
+      - name: MCP 握手与工具列表
+        run: node test/mcp-smoke.mjs
+
+      - name: Python 语法检查
+        run: python3 -m py_compile src/pdf/py/pdf_engine.py

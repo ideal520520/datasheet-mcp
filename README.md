@@ -19,6 +19,7 @@
 | 读应用 | 取 Typical Application 章节文本 + 页面渲染图，供多模态复核 |
 | 反查 | `ds_quote` 校验某段原文是否真在指定页，用于证明"没有编" |
 | 免查规划 | 同型号多颗只查一次；通用阻容感默认不查，除非要求 ESR/漏电流等 |
+| 库信息 | `ds_part_info` 从 EasyEDA 专业版库读取结构化参数描述（如"输出电流:300mA;PSRR:68dB@1kHz"） |
 
 ---
 
@@ -145,7 +146,7 @@ python -c "import fitz; print(fitz.__doc__)"   # 需要 PyMuPDF
 
 ## 8. 已知局限
 
-1. **扫描件**：无文字层时 `is_scanned=true`，参数抽取会退化为渲染图，需要多模态模型看图（未内置 OCR）。
+1. **扫描件**：无文字层时 `is_scanned=true`。装了 `tesseract` 会自动对章节做 OCR（只能取文字，表格结构丢失）；没装则退化为渲染图，交多模态模型看图。
 2. **表格合并的边界**：靠"表头指纹 + 列数 + 页邻接"判断续表，若手册续页改了表头措辞，会退回为两张表。
 3. **同名多后缀**：按 MPN 精确缓存，但手册可能只覆盖系列（如 TPS5430/TPS5431 共用一份），参数需按型号行取。
 4. **多封装表**：默认取第一列，需显式传 `package`；封装名拼写差异靠模糊匹配，极端情况会选错列（返回 `package_used` 可核对）。
@@ -157,6 +158,8 @@ python -c "import fitz; print(fitz.__doc__)"   # 需要 PyMuPDF
 ## 9. 验收
 
 逐条可复现的检查表见 [ACCEPTANCE.md](ACCEPTANCE.md)，含环境自检、功能验收、边界场景（跨页表、多封装、无目录小手册、中文手册、手册错配）与数据一致性。
+
+版本变更见 [CHANGELOG.md](CHANGELOG.md)，开发与贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 10. 目录
 

@@ -66,6 +66,31 @@ def open_pdf(path):
     return fitz.open(path)
 
 
+def ocr_available():
+    """检测系统是否装了 tesseract（PyMuPDF 的 OCR 依赖它）。"""
+    import shutil
+    return shutil.which("tesseract") is not None
+
+
+def page_text_ocr(page):
+    """对扫描件做 OCR；不可用时返回空串。表格结构会丢失，只能取文字。"""
+    try:
+        tp = page.get_textpage_ocr(dpi=220, full=True)
+        return page.get_text("text", textpage=tp) or ""
+    except Exception:
+        return ""
+
+
+def page_text_smart(doc, i):
+    """有文字层用文字层，没有就尝试 OCR，都失败返回空。"""
+    t = page_text(doc, i)
+    if len(t.strip()) >= 40:
+        return t
+    if ocr_available():
+        return page_text_ocr(doc.load_page(i))
+    return t
+
+
 def page_text(doc, i):
     try:
         return doc.load_page(i).get_text("text")
@@ -103,6 +128,16 @@ def header_key(rows):
         return ""
     h = [CONTINUED_RE.sub("", norm(c)).lower().strip() for c in rows[0]]
     return "|".join(h)
+
+
+def header_compatible(a, b):
+    """表头兼容：允许续页表头增删少量列（措辞轻微变化），交集占比 >= 60% 即认为是同一张表。"""
+    ha = [x for x in header_key(a).split("|") if x]
+    hb = [x for x in header_key(b).split("|") if x]
+    if not ha or not hb:
+        return False
+    inter = len(set(ha) & set(hb))
+    return inter >= max(1, int(0.6 * max(len(set(ha)), len(set(hb)))))
 
 
 def looks_like_header(row):
@@ -178,7 +213,7 @@ def merge_tables(tables):
             same_page_next = tb["page"] == last["page"] and tb["y0"] > last["y0"]
             next_page = tb["page"] == last["page"] + 1
             if same_page_next or next_page:
-                if header_key(last["rows"]) == header_key(tb["rows"]):
+                if header_compatible(last["rows"], tb["rows"]):
                     last["rows"].extend(tb["rows"][1:])
                     last["pages"].append(tb["page"])
                     continue
@@ -210,6 +245,7 @@ def cmd_probe(doc, args):
         "pages": doc.page_count,
         "chars_avg_per_page": round(avg, 1),
         "is_scanned": avg < 200,
+        "ocr_available": ocr_available(),
         "metadata": {k: meta.get(k) for k in ("title", "author", "producer", "creationDate", "modDate")},
     }
 
@@ -235,20 +271,38 @@ def is_package_row(row):
     return sum(1 for c in row if PKG_RE.search(c or "")) >= 2
 
 
+def lcs_len(a, b):
+    """最长公共子串长度，用于封装名模糊匹配（LQFP-48(7x7) vs LQFP48/UFQFPN48）。"""
+    if not a or not b:
+        return 0
+    prev = [0] * (len(b) + 1)
+    best = 0
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+                if cur[j] > best:
+                    best = cur[j]
+        prev = cur
+    return best
+
+
 def pick_pin_column(rows, package):
     """在多封装引脚表里选出与 package 对应的列；返回 (列索引, 封装名列表)。"""
     names = [norm(c) for c in rows[1]] if len(rows) > 1 else []
     if not package:
         return 0, names
     want = re.sub(r"[^A-Za-z0-9]", "", package).upper()
-    best, best_len = None, 0
+    best, best_score = None, 0
     for j, nm in enumerate(names):
         for part in re.split(r"[^A-Za-z0-9]+", nm):
             part = part.upper()
             if len(part) < 3:
                 continue
-            if part in want and len(part) > best_len:
-                best, best_len = j, len(part)
+            score = lcs_len(part, want)
+            if score >= 4 and score > best_score:
+                best, best_score = j, score
     return (best if best is not None else 0), names
 
 
@@ -454,7 +508,7 @@ def cmd_section(doc, args):
             {"key": s["key"], "title": s["title"], "page": s["page"] + 1} for s in items if s["key"]]}
     text = ""
     for pno in range(sec["page"], sec["end_page"] + 1):
-        text += page_text(doc, pno) + "\n"
+        text += page_text_smart(doc, pno) + "\n"
         if len(text) >= max_chars:
             break
     return {"ok": True, "section": sec["title"], "pages": [sec["page"] + 1, sec["end_page"] + 1],
