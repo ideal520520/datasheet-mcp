@@ -46,7 +46,7 @@ async function enrichBom(items, maxItems = 8) {
   return items.map((it) => (found.has(it.mpn) ? { ...it, ...found.get(it.mpn) } : it));
 }
 
-const VERSION = "0.3.4";
+const VERSION = "0.3.5";
 const server = new McpServer({ name: "datasheet-mcp", version: VERSION });
 
 const txt = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });

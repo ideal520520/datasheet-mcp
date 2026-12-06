@@ -2,6 +2,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.3.5] - 2026-12-06
+
+### Fixed
+- 坏 PDF 被当成有效：下载后校验 `%%EOF` 且能被 probe 解析，否则换源（3 个器件因此失败）
+- 引擎 stdout 混入 PyMuPDF 告警时解析失败：改为截取最外层 JSON 重试
+- 网表型号带立创后缀（`B5817W_C7420328`）搜不到：剥离 `_C\d+` 后重搜
+
+### Added
+- `docs/TWS_Left_全器件实测.md`：41 个器件的全量实测结果
+
 ## [0.3.4] - 2026-12-06
 
 ### Changed

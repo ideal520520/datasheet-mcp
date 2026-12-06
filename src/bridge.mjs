@@ -47,9 +47,15 @@ export function runEngine(cmd, pdfPath, args = {}) {
       let parsed;
       try {
         parsed = JSON.parse(text);
-      } catch (e) {
-        return reject(new Error("engine bad JSON: " + text.slice(0, 300)));
+      } catch {
+        // PyMuPDF 的告警有时混进 stdout，截取最外层 JSON 再试一次
+        const i = text.indexOf("{");
+        const j = text.lastIndexOf("}");
+        if (i >= 0 && j > i) {
+          try { parsed = JSON.parse(text.slice(i, j + 1)); } catch { /* 仍失败 */ }
+        }
       }
+      if (!parsed) return reject(new Error("engine bad JSON: " + text.slice(0, 200)));
       if (key) {
         try {
           fs.mkdirSync(CACHE_DIR, { recursive: true });

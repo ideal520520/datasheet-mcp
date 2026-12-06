@@ -56,9 +56,15 @@ export async function ensurePdf(ident, opts = {}) {
 
   let lcsc = isLcsc(ident) ? String(ident).toUpperCase() : null;
   let info = null;
+  // 网表里常写 "MPN_C123456"（立创编号后缀），搜索时先剥掉
+  const cleanMpn = String(ident).replace(/_C\d+$/i, "");
   if (!lcsc) {
-    const found = await searchJlc(ident, 5);
-    const exact = found.items.find((i) => normKey(i.mpn) === key);
+    let found = await searchJlc(ident, 5);
+    let exact = found.items.find((i) => normKey(i.mpn) === key);
+    if (!exact && cleanMpn !== ident) {
+      found = await searchJlc(cleanMpn, 5);
+      exact = found.items.find((i) => normKey(i.mpn) === normKey(cleanMpn)) || found.items[0];
+    }
     info = exact || found.items[0];
     if (!info) throw new Error("未在元件库中找到型号：" + ident);
     lcsc = info.lcsc;
@@ -85,10 +91,20 @@ export async function ensurePdf(ident, opts = {}) {
   let got = null;
   let sourceTrust = null;
 
+  // 器件页面来源：不按型号否决，但必须"能被解析"（坏 PDF 直接换源）
+  const sanity = async (p) => {
+    try {
+      const pr = await runEngine("probe", p, {});
+      return pr.ok !== false;
+    } catch {
+      return false;
+    }
+  };
+
   const trusted = links.filter((l) => l.tier <= 4);
   if (trusted.length) {
     try {
-      got = await fetchFirstAvailable(trusted, pdf, null); // 器件页面来源：直接接受
+      got = await fetchFirstAvailable(trusted, pdf, sanity);
       sourceTrust = got.tier <= 4 ? "device_page" : "web_search";
     } catch { /* 下载失败才继续找 */ }
   }

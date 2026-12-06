@@ -83,6 +83,10 @@ export async function downloadPdf(url, dest, retries = 2) {
       if (buf.subarray(0, 4).toString("latin1") !== "%PDF") {
         throw new Error("not a PDF (content-type=" + res.headers.get("content-type") + ")");
       }
+      // 完整性检查：截断的 PDF 会让 MuPDF 报 "cannot find object in xref"，直接换源
+      if (buf.length < 5000) throw new Error("suspiciously small PDF (" + buf.length + " bytes)");
+      const tail = buf.subarray(Math.max(0, buf.length - 2048)).toString("latin1");
+      if (!tail.includes("%%EOF")) throw new Error("truncated PDF (missing %%EOF)");
       await fs.writeFile(dest, buf);
       return buf.length;
     } catch (e) {
