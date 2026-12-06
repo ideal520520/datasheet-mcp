@@ -1,0 +1,178 @@
+# datasheet-mcp
+
+给 AI 用的**器件手册检索与取证** MCP 服务。解决一个具体问题：AI 画原理图时"看起来读过手册"，其实参数是编的。
+
+本服务把"读手册"变成可验证的动作——每个参数都能回到 **哪份 PDF、第几页、原文哪一句**。
+
+---
+
+## 1. 它做什么
+
+| 能力 | 说明 |
+|---|---|
+| 找料 | 按型号/关键词查元件库，拿立创 C 编号、封装、库存、单价 |
+| 取文 | 自动下载 datasheet，优先厂商官网原链，其次 LCSC 托管，最后立创 atta |
+| 验型 | 下载后校验正文是否出现该 MPN，防止下到同系列别的型号 |
+| 读引脚 | 抽取引脚表（脚号/名称/类型/描述/页码）；**跨页表自动合并**；多封装器件可指定 package；无表格的手册退化为渲染图 |
+| 读参数 | 按品类抽重点参数（Vin/Vout/压差/耐压/Rds(on)/结电容/热阻等），带 min/typ/max、条件与**行级页码**；跨页表自动合并 |
+| 读章节 | `ds_section` 按 key 或标题片段取任意章节全文（Layout / Package / Detailed Description 等） |
+| 读应用 | 取 Typical Application 章节文本 + 页面渲染图，供多模态复核 |
+| 反查 | `ds_quote` 校验某段原文是否真在指定页，用于证明"没有编" |
+| 免查规划 | 同型号多颗只查一次；通用阻容感默认不查，除非要求 ESR/漏电流等 |
+
+---
+
+## 2. 实测性能（本机，2026-12）
+
+| 环节 | 耗时 |
+|---|---|
+| 元件库检索（17 条结果） | 0.6 s |
+| 下载 TI 官网 PDF（2.2 MB） | 0.4 s |
+| 下载 LCSC 托管 PDF（1.2 MB） | 3.5 s |
+| 解析 40 页 + 抽引脚/参数表 | 2.6 s |
+| **单器件端到端（首次）** | **约 5~8 s** |
+| **单器件端到端（缓存命中）** | **约 1~3 s** |
+
+三个案例全部跑通：TPS5430（40 页中文手册，8 引脚全对）、TLV70233（SOT-23-5，5 引脚）、AO3400（6 页国产手册，无 TOC，走渲染兜底）。
+
+---
+
+## 3. 架构
+
+```
+MCP 工具层 (server.mjs)
+   ├─ ds_search / ds_plan          选型与覆盖规划
+   ├─ ds_fetch / ds_outline        取文与目录
+   ├─ ds_pinout / ds_keyparams     引脚与参数
+   ├─ ds_app                       典型应用
+   └─ ds_quote                     引文反查
+
+业务层 (core.mjs)
+   ├─ 定位 C 编号 → 多源取 PDF → 型号一致性校验 → 缓存(+SHA256)
+
+取文层 (sources.mjs)
+   ├─ JLCPCB 元件库 API            型号/库存/价格
+   ├─ JLCPCB partdetail 页         厂商官网直链
+   ├─ LCSC product-detail 页        datasheet.lcsc.com 托管 PDF
+   └─ 立创 atta                    兜底
+
+解析层 (pdf_engine.py, PyMuPDF)
+   ├─ PDF 内置目录 → 章节页码 + 标题纵坐标
+   ├─ 按纵坐标切分同页多章节（TI 把 5.1/5.2/5.3 放同一页）
+   ├─ find_tables 抽表 + 表头两行合并 + MIN/TYP/MAX 合并单元格拆分
+   ├─ 跨页续表合并（表头指纹 + 列数校验 + 行级页码）
+   ├─ 多封装引脚表按 package 选列（LQFP48 / LQFP64 / BGA…）
+   └─ 中英文表头/标题双支持
+```
+
+---
+
+## 4. 安装
+
+```bash
+npm install
+python -c "import fitz; print(fitz.__doc__)"   # 需要 PyMuPDF
+```
+
+环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DS_PYTHON` | `python` | Python 解释器路径 |
+
+---
+
+## 5. 接入 MCP 客户端
+
+复制 `mcp.json.example`，把 `args` 改成你机器上的绝对路径：
+
+```json
+{
+  "mcpServers": {
+    "datasheet-mcp": {
+      "command": "node",
+      "args": ["C:/path/to/datasheet-mcp/src/server.mjs"],
+      "env": { "DS_PYTHON": "python" }
+    }
+  }
+}
+```
+
+---
+
+## 6. 工具返回示例
+
+`ds_pinout`（TPS5430，中文手册第 3 页）：
+
+```json
+{
+  "lcsc": "C9864",
+  "pins": [
+    {"pin": "1", "name": "BOOT", "type": "O", "desc": "高侧 FET 栅极驱动器的升压电容器…", "page": 3},
+    {"pin": "2,3", "name": "NC", "type": "—", "desc": "内部未连接。", "page": 3},
+    {"pin": "4", "name": "VSENSE", "type": "I", "desc": "反馈电压…", "page": 3},
+    {"pin": "8", "name": "PH", "type": "I", "desc": "高侧功率 MOSFET 源极…", "page": 3},
+    {"pin": "", "name": "DAP", "type": "—", "desc": "GND 脚必须连到外露焊盘…", "page": 3}
+  ]
+}
+```
+
+`ds_keyparams`（AO3400）：
+
+| 参数 | min | typ | max | 单位 | 条件 | 页 |
+|---|---|---|---|---|---|---|
+| RDS(ON) | 18 | | 28 | mohm | VGS=10V, ID=5.8A | 1 |
+| VGS(th) | 0.65 | 1.05 | 1.45 | V | VDS=VGS, ID=250uA | 1 |
+| Qg | | 6 | 7 | nC | VDS=15V, VGS=4.5V | 1 |
+
+---
+
+## 7. 关键设计决策
+
+**Q：为什么不整本 PDF 喂给模型？**
+40 页约 3 万 token，且表格错位后模型更容易读错。先给目录，再只取 1~3 页关键表，速度差 10 倍，准确率更高。
+
+**Q：怎么证明"真的读过"？**
+不能证明模型读过，只能证明**引用的原文确实存在于该 PDF 该页**。`ds_quote` 做的就是这件事：命中＝有出处，未命中＝不许写。这是可被第三方复现的。
+
+**Q：为什么要校验 MPN？**
+实测踩到：C26833（TLV70233）的 LCSC 页面挂的是 TLV733P 的手册。不校验就会"用别的手册算自己的参数"，比不读更危险。
+
+**Q：为什么保留多源回退？**
+厂商站不稳定——实测 ST 超时、Microchip/Nexperia 直接 403。只依赖官网会大面积失败。
+
+---
+
+## 8. 已知局限
+
+1. **扫描件**：无文字层时 `is_scanned=true`，参数抽取会退化为渲染图，需要多模态模型看图（未内置 OCR）。
+2. **表格合并的边界**：靠"表头指纹 + 列数 + 页邻接"判断续表，若手册续页改了表头措辞，会退回为两张表。
+3. **同名多后缀**：按 MPN 精确缓存，但手册可能只覆盖系列（如 TPS5430/TPS5431 共用一份），参数需按型号行取。
+4. **多封装表**：默认取第一列，需显式传 `package`；封装名拼写差异靠模糊匹配，极端情况会选错列（返回 `package_used` 可核对）。
+5. **免查判定是启发式**：品类识别依赖 `describe` 字段；BOM 不带品类时会保守地判定为"需要查"。
+6. **LCSC 反爬**：页面结构变动会导致取文失败，需按 `sources.mjs` 的 tier 顺序补源。
+
+---
+
+## 9. 验收
+
+逐条可复现的检查表见 [ACCEPTANCE.md](ACCEPTANCE.md)，含环境自检、功能验收、边界场景（跨页表、多封装、无目录小手册、中文手册、手册错配）与数据一致性。
+
+## 10. 目录
+
+```
+datasheet-mcp/
+├── src/
+│   ├── server.mjs        MCP 工具定义
+│   ├── core.mjs          取文主流程 + 重点参数筛选
+│   ├── sources.mjs       检索/下载/多源回退
+│   ├── policy.mjs        查不查的判定 + BOM 覆盖计划
+│   ├── cache.mjs         缓存/哈希/路径
+│   ├── bridge.mjs        调用 Python 引擎
+│   └── pdf/py/pdf_engine.py  PDF 解析引擎
+├── test/
+│   ├── smoke.mjs         单器件全链路冒烟
+│   ├── cases.mjs         三个器件案例 + BOM 计划
+│   └── mcp-smoke.mjs     MCP 协议握手测试
+└── cache/                运行时生成（PDF/元数据/渲染图/报告）
+```

@@ -1,0 +1,120 @@
+/**
+ * 器件检索与 datasheet 取文层。
+ * 数据源优先级：厂商官网原链 > LCSC 托管 > 立创 atta > JLCPCB OSS。
+ */
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const JLC_SEARCH = "https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList";
+const JLC_DETAIL = "https://jlcpcb.com/partdetail/";
+
+/** 厂商官网域名：命中即视为一手来源，优先级最高 */
+const VENDOR_HOSTS = [
+  "ti.com", "analog.com", "st.com", "microchip.com", "nexperia.com", "nxp.com",
+  "infineon.com", "renesas.com", "onsemi.com", "diodes.com", "vishay.com",
+  "murata.com", "tdk.com", "yageo.com", "samsung.com", "micron.com", "espressif.com",
+];
+
+export function isVendorUrl(u) {
+  return VENDOR_HOSTS.some((h) => u.includes(h));
+}
+
+/** 按关键词检索 JLC 元器件库，返回标准化候选 */
+export async function searchJlc(keyword, limit = 10) {
+  const res = await fetch(JLC_SEARCH, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": UA, Referer: "https://jlcpcb.com/" },
+    body: JSON.stringify({ keyword, currentPage: 1, pageSize: limit }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error("JLC search HTTP " + res.status);
+  const json = await res.json();
+  const page = json?.data?.componentPageInfo || {};
+  const list = page.list || [];
+  return {
+    total: page.total ?? list.length,
+    items: list.map((it) => ({
+      lcsc: it.componentCode,
+      mpn: it.componentModelEn,
+      brand: it.componentBrandEn,
+      package: it.componentSpecificationEn,
+      stock: it.stockCount,
+      price: it.componentPrices?.[0]?.productPrice ?? null,
+      library: it.componentLibraryType,
+      describe: it.describe,
+    })),
+  };
+}
+
+/** 抓取 JLCPCB 元件详情页，解析其中的 PDF 直链并按可信度排序 */
+export async function detailPdfs(lcsc) {
+  const res = await fetch(JLC_DETAIL + encodeURIComponent(lcsc), {
+    headers: { "User-Agent": UA, Referer: "https://jlcpcb.com/" },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error("JLC detail HTTP " + res.status);
+  const html = await res.text();
+  const raw = [...html.matchAll(/https?:\/\/[^"'\s<>\\]+\.pdf/g)].map((m) => m[0]);
+  const uniq = [...new Set(raw)].filter((u) => !/iso|cert|rohs|reach|halogen/i.test(u));
+  const score = (u) => {
+    if (isVendorUrl(u)) return 0;
+    if (u.includes("datasheet.lcsc.com")) return 1;
+    if (u.includes("atta.szlcsc.com")) return 2;
+    if (u.includes("aliyuncs.com")) return 3;
+    return 4;
+  };
+  return uniq.sort((a, b) => score(a) - score(b)).map((u) => ({ url: u, tier: score(u) }));
+}
+
+/** 下载 PDF 并校验魔数，返回字节数 */
+export async function downloadPdf(url, dest) {
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
+  if (!res.ok) throw new Error("download HTTP " + res.status);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.subarray(0, 4).toString("latin1") !== "%PDF") {
+    throw new Error("not a PDF (content-type=" + res.headers.get("content-type") + ")");
+  }
+  await fs.writeFile(dest, buf);
+  return buf.length;
+}
+
+/** LCSC 国际站商品页里托管的原始 PDF（国内可直连，作为厂商之外的兜底） */
+export async function lcscDatasheetLinks(code) {
+  try {
+    const res = await fetch("https://www.lcsc.com/product-detail/" + encodeURIComponent(code) + ".html", {
+      headers: { "User-Agent": UA },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const raw = [...html.matchAll(/https?:\/\/datasheet\.lcsc\.com\/datasheet\/pdf\/[^"'\s<>\\]+?\.pdf/g)].map((m) => m[0]);
+    return [...new Set(raw)].slice(0, 3).map((url) => ({ url, tier: 1 }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 依次尝试候选链接：下载成功且通过 verify（型号一致性校验）的才算命中。
+ * verify 失败时继续试下一个源，避免"下到别的型号的手册"。
+ */
+export async function fetchFirstAvailable(links, dest, verify) {
+  const errors = [];
+  let firstGood = null;
+  for (const l of links) {
+    try {
+      const bytes = await downloadPdf(l.url, dest);
+      if (!verify) return { url: l.url, tier: l.tier, bytes };
+      const ok = await verify(dest);
+      if (ok) return { url: l.url, tier: l.tier, bytes, verified: true };
+      if (!firstGood) firstGood = { url: l.url, tier: l.tier, bytes, verified: false };
+      errors.push(l.url + " -> 型号不匹配");
+    } catch (e) {
+      errors.push(l.url + " -> " + e.message);
+    }
+  }
+  if (firstGood) return firstGood; // 全都不匹配时仍返回第一个可用的，并标记 verified=false
+  throw new Error("all sources failed:\n" + errors.join("\n"));
+}
