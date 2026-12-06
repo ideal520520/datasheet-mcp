@@ -83,7 +83,29 @@ def ocr_available():
     return tesseract_dir() is not None
 
 
+def ensure_tessdata():
+    """把项目内的语言包复制到纯英文目录，避免 tesseract 读中文路径失败。"""
+    import shutil
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return None
+    target = os.path.join(local, "datasheet-mcp", "tessdata")
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    src = os.path.join(root, "cache", "tessdata")
+    try:
+        os.makedirs(target, exist_ok=True)
+        if os.path.isdir(src):
+            for fn in ("eng.traineddata", "chi_sim.traineddata", "osd.traineddata"):
+                s, d = os.path.join(src, fn), os.path.join(target, fn)
+                if os.path.isfile(s) and not os.path.isfile(d):
+                    shutil.copy2(s, d)
+    except Exception:
+        pass
+    return target if os.path.isdir(target) else None
+
+
 def tessdata_dir():
+    ensure_tessdata()
     """找语言包目录。tesseract 在 Windows 下打不开非 ASCII 路径，所以只接受纯英文路径。"""
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
     cands = [
@@ -115,14 +137,85 @@ def prepare_ocr_env():
         os.environ["TESSDATA_PREFIX"] = td
 
 
+def ocr_textpage(page):
+    prepare_ocr_env()
+    return page.get_textpage_ocr(dpi=220, full=True, language="chi_sim+eng", tessdata=tessdata_dir())
+
+
 def page_text_ocr(page):
     """对扫描件做 OCR；不可用时返回空串。表格结构会丢失，只能取文字。"""
     try:
-        prepare_ocr_env()
-        tp = page.get_textpage_ocr(dpi=220, full=True, language="chi_sim+eng", tessdata=tessdata_dir())
+        tp = ocr_textpage(page)
         return page.get_text("text", textpage=tp) or ""
     except Exception:
         return ""
+
+
+def ocr_words(page):
+    """OCR 词 + 坐标，用于重建表格行列。"""
+    try:
+        tp = ocr_textpage(page)
+        return page.get_text("words", textpage=tp) or []
+    except Exception:
+        return []
+
+
+def rows_from_words(words, page_width):
+    """把 OCR 词按纵坐标聚成行、按横向间距切成单元格，近似还原表格。"""
+    if not words:
+        return []
+    heights = [w[3] - w[1] for w in words if w[3] > w[1]]
+    h = sorted(heights)[len(heights) // 2] if heights else 10
+    rows = []
+    for w in sorted(words, key=lambda x: (x[1], x[0])):
+        yc = (w[1] + w[3]) / 2
+        for r in rows:
+            if abs(r["yc"] - yc) <= h * 0.6:
+                r["items"].append(w)
+                r["yc"] = (r["yc"] * r["n"] + yc) / (r["n"] + 1)
+                r["n"] += 1
+                break
+        else:
+            rows.append({"yc": yc, "items": [w], "n": 1})
+    rows.sort(key=lambda r: r["yc"])
+
+    # 先试全局列对齐（真正的表格：多个行共享同一组列起点）
+    tol = max(8.0, page_width * 0.01)
+    xs = sorted(w[0] for w in words)
+    groups = []
+    for x in xs:
+        if groups and x - groups[-1][-1] <= tol:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    centers = [sum(g) / len(g) for g in groups]
+
+    out = []
+    if 2 <= len(centers) <= 14:
+        for r in rows:
+            cells = [""] * len(centers)
+            for w in sorted(r["items"], key=lambda x: x[0]):
+                idx = min(range(len(centers)), key=lambda i: abs(centers[i] - w[0]))
+                cells[idx] = (cells[idx] + " " + w[4]).strip()
+            if any(c.strip() for c in cells):
+                out.append([c.strip() for c in cells])
+        return out
+
+    # 列太多（图文混排页）时退化为按行内间距切分
+    gap = max(6.0, page_width * 0.012)
+    for r in rows:
+        items = sorted(r["items"], key=lambda x: x[0])
+        cells, cur = [], [items[0]]
+        for prev, w in zip(items, items[1:]):
+            if w[0] - prev[2] > gap:
+                cells.append(" ".join(x[4] for x in cur))
+                cur = [w]
+            else:
+                cur.append(w)
+        cells.append(" ".join(x[4] for x in cur))
+        if any(c.strip() for c in cells):
+            out.append(cells)
+    return out
 
 
 def page_text_smart(doc, i):
@@ -230,6 +323,29 @@ def toc_sections(doc):
     return items
 
 
+def sections_from_text(doc, max_pages=10):
+    """无内置目录时（扫描件/小手册），按页首行正则猜章节，构造伪目录。"""
+    out = []
+    for i in range(min(doc.page_count, max_pages)):
+        txt = page_text_smart(doc, i)
+        if not txt.strip():
+            continue
+        lines = [ln.strip() for ln in txt.split("\n") if ln.strip()]
+        for ln in lines[:12]:
+            if len(ln) > 90 or ln.count(".") >= 6:
+                continue
+            low = norm(ln).lower()
+            for key, pat in SECTION_PATTERNS:
+                if re.search(pat, low):
+                    if not (out and out[-1]["page"] == i and out[-1]["key"] == key):
+                        out.append({"key": key, "title": norm(ln), "page": i, "level": 1, "y0": None, "end_page": i})
+                    break
+    for idx, s in enumerate(out):
+        nxt = next((x["page"] for x in out[idx + 1:] if x["page"] > s["page"]), None)
+        s["end_page"] = (nxt - 1) if nxt else min(doc.page_count - 1, s["page"] + 2)
+    return out
+
+
 def section_tables(doc, sec, items):
     """抽取某章节范围内（可能跨多页）的全部表格，按页序返回。"""
     out = []
@@ -296,7 +412,11 @@ def cmd_probe(doc, args):
 
 def cmd_outline(doc, args):
     items = toc_sections(doc)
-    return {"ok": True, "source": "pdf_toc" if items else "none", "sections": items}
+    if items:
+        return {"ok": True, "source": "pdf_toc", "sections": items}
+    items = sections_from_text(doc, int(args.get("max_pages") or 10))
+    return {"ok": True, "source": "text_scan" if items else "none", "sections": items,
+            "hint": "该 PDF 无内置目录，已按页首行推断；扫描件会触发 OCR，可用 max_pages 限制页数"}
 
 
 def merge_header(h0, h1):
@@ -369,11 +489,14 @@ def cmd_pinout(doc, args):
                 best = i
                 break
         best = 0 if best is None else best
+        pg = doc.load_page(best)
+        txt = page_text_smart(doc, best)
         return {
             "ok": True, "fallback": True, "page": best + 1,
             "rendered": render(doc, best, args.get("out_dir", "."), dpi=220),
-            "text": page_text(doc, best)[:2000],
-            "hint": "该手册无独立引脚表，已渲染含引脚信息的页面，请按图核对",
+            "text": txt[:2000],
+            "ocr_table": rows_from_words(ocr_words(pg), pg.rect.width)[:60] if ocr_available() else [],
+            "hint": "该手册无独立引脚表，已渲染含引脚信息的页面，并给出 OCR 近似表格；请以图为准",
         }
 
     package = (args.get("package") or "").strip()
@@ -541,7 +664,7 @@ def cmd_section(doc, args):
     key = args.get("key")
     title_like = (args.get("title") or "").lower()
     max_chars = int(args.get("max_chars") or 6000)
-    items = toc_sections(doc)
+    items = toc_sections(doc) or sections_from_text(doc)
     sec = None
     if key:
         sec = next((s for s in items if s["key"] == key), None)
@@ -585,6 +708,10 @@ def cmd_ocr(doc, args):
     """对指定页做 OCR；已有文字层的页默认直接用文字层（force=True 可强制 OCR）。"""
     max_chars = int(args.get("max_chars") or 4000)
     force = bool(args.get("force"))
+    want_table = bool(args.get("table"))
+    if not ocr_available():
+        return {"ok": False, "error": "OCR 不可用：未检测到 tesseract",
+                "install": "powershell -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1"}
     if args.get("page"):
         pages = [int(args["page"]) - 1]
     else:
@@ -598,8 +725,12 @@ def cmd_ocr(doc, args):
             out.append({"page": p + 1, "source": "text_layer", "chars": len(raw), "text": raw[:max_chars]})
             total += len(raw)
             continue
-        t = page_text_ocr(doc.load_page(p))
-        out.append({"page": p + 1, "source": "ocr", "chars": len(t), "text": t[:max_chars]})
+        pg = doc.load_page(p)
+        t = page_text_ocr(pg)
+        entry = {"page": p + 1, "source": "ocr", "chars": len(t), "text": t[:max_chars]}
+        if want_table:
+            entry["table"] = rows_from_words(ocr_words(pg), pg.rect.width)[:80]
+        out.append(entry)
         total += len(t)
     return {"ok": True, "ocr_available": ocr_available(), "tessdata": tessdata_dir(),
             "pages": out, "total_chars": total}

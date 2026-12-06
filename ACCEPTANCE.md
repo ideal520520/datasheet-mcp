@@ -34,6 +34,8 @@
 | C5 | 手册错配防护 | `ds_fetch('TLV70233')` | 命中正确 MPN 的手册；不匹配则换源 | 命中 C26833 |
 | C6 | 扫描件 OCR | `ds_ocr(ident, page=1)` | `source=ocr` 且中文可读 | 796 字符 / 1.6s |
 | C7 | BOM 自动补全 | `ds_plan([{mpn:'STM32F103C8T6'}])` | 未传 describe 也能识别品类 | category=ic_mcu |
+| C8 | 扫描件伪目录 | `ds_outline(扫描版 PDF)` | 无内置目录时按页首行推断出章节 | source=text_scan |
+| C9 | OCR 近似表格 | `ds_ocr(ident, page=1, table=true)` | 返回按行列聚类的二维表 | 25~28 行 |
 
 ## D. 数据一致性
 

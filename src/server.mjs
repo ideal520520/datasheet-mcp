@@ -46,7 +46,7 @@ async function enrichBom(items, maxItems = 8) {
   return items.map((it) => (found.has(it.mpn) ? { ...it, ...found.get(it.mpn) } : it));
 }
 
-const VERSION = "0.3.1";
+const VERSION = "0.3.2";
 const server = new McpServer({ name: "datasheet-mcp", version: VERSION });
 
 const txt = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
@@ -160,11 +160,11 @@ server.tool(
 
 server.tool(
   "ds_ocr",
-  "对扫描件页面做 OCR（依赖 tesseract；项目内提供安装脚本 scripts/setup-ocr.ps1）。已有文字层的页默认直接用文字层。",
-  { ident: z.string(), page: z.number().int().optional(), pages: z.number().int().optional(), force: z.boolean().optional(), max_chars: z.number().int().optional() },
-  safe(async ({ ident, page, pages, force, max_chars }) => {
+  "对扫描件页面做 OCR（依赖 tesseract；安装脚本 scripts/setup-ocr.ps1）。table=true 时按词坐标近似重建表格；已有文字层的页默认直接用文字层。",
+  { ident: z.string(), page: z.number().int().optional(), pages: z.number().int().optional(), force: z.boolean().optional(), table: z.boolean().optional(), max_chars: z.number().int().optional() },
+  safe(async ({ ident, page, pages, force, table, max_chars }) => {
     const { pdf, meta } = await ensurePdf(ident);
-    const r = await runEngine("ocr", pdf, { page, pages, force: !!force, max_chars: max_chars ?? 4000 });
+    const r = await runEngine("ocr", pdf, { page, pages, force: !!force, table: !!table, max_chars: max_chars ?? 4000 });
     return txt({ lcsc: meta.lcsc, ...r });
   }),
 );

@@ -2,6 +2,18 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.3.2] - 2026-12-06
+
+### Added
+- 扫描件表格重建：`ds_ocr(table=true)` 用 OCR 词坐标做行列聚类，输出近似表格
+- 无内置目录时的伪目录：`sections_from_text` 按页首行推断章节，`ds_outline`/`ds_section` 对扫描件和小手册也可用
+- `pinout` 无引脚章节时，除渲染图外额外给出 OCR 近似表格
+- 语言包自动部署：检测 `%LOCALAPPDATA%\datasheet-mcp\tessdata`，缺失时从项目 `cache/tessdata` 自动复制
+- `ds_ocr` 在未装 tesseract 时返回可直接执行的安装命令
+
+### Changed
+- OCR 表格优先"全局列对齐"（列数 <= 14），否则退化为"行内间距切分"
+
 ## [0.3.1] - 2026-12-06
 
 ### Added
