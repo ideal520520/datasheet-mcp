@@ -32,6 +32,19 @@ export function classify(item = {}) {
   if (/功放|放大器|运放|amplifier|op-?amp|输出功率/.test(d)) return { category: "ic_analog", simple: false };
   if (/ldo|regulator|输出电流|纹波抑制|psrr|dc-dc|charger|pmic/.test(d)) return { category: "ic_power", simple: false };
 
+  // 英文描述兜底（JLC 国际站、手写 BOM）
+  if (/\b(resistor|res)\b/i.test(d)) return { category: "r", simple: true };
+  if (/\b(capacitor|cap)\b/i.test(d)) return { category: "c", simple: true };
+  if (/\b(inductor)\b/i.test(d)) return { category: "l", simple: false };
+  if (/\b(ferrite|bead)\b/i.test(d)) return { category: "fb", simple: true };
+  if (/\b(connector|header|socket)\b/i.test(d)) return { category: "connector", simple: false };
+  if (/\b(mcu|microcontroller|soc|dsp)\b/i.test(d)) return { category: "ic_mcu", simple: false };
+  if (/\b(ldo|regulator|converter|buck|boost|pmic)\b/i.test(d)) return { category: "ic_power", simple: false };
+  if (/\b(op-?amp|amplifier|comparator)\b/i.test(d)) return { category: "ic_analog", simple: false };
+  if (/\b(esd|tvs|diode)\b/i.test(d)) return { category: "protection", simple: false };
+  if (/\b(mosfet|transistor|bjt)\b/i.test(d)) return { category: "discrete", simple: false };
+  if (/\b(crystal|oscillator)\b/i.test(d)) return { category: "crystal", simple: false };
+
   // 无描述时按型号前缀粗判（仅用于决定"要不要查"，不参与选型结论）
   if (!d) {
     const PREFIX = [
