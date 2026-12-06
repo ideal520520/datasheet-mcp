@@ -34,6 +34,7 @@ SECTION_PATTERNS = [
     ("app",         r"typical\s+applications?|application\s+and\s+implementation|applications?\s+information|典型应用|应用和实现|应用信息|参考电路"),
     ("layout",      r"layout|布局"),
     ("package",     r"package\s+(outline|information|mechanical)|封装信息|封装外形|机械图"),
+    ("typical",     r"typical\s+operating|典型特性|典型性能"),
     ("features",    r"features|general\s+description|overview|^\d*\s*特性$|^\d*\s*说明$"),
 ]
 
@@ -337,8 +338,22 @@ def parse_dot_leader_toc(doc, max_pages=5):
             if len(title) >= 4 and 1 <= page <= doc.page_count:
                 entries.append((title, page - 1))
         if len(entries) >= 3:
-            out = []
+            out, seen_title = [], set()
             for title, pg in entries:
+                if title in seen_title:
+                    continue  # 目录里同名条目只留一条
+                seen_title.add(title)
+                # 目录页码是"印刷页码"，与 PDF 索引可能差 1~2 页：在附近找标题实际所在页
+                real = pg
+                for delta in (0, 1, -1, 2, -2, 3, -3):
+                    cand = pg + delta
+                    if not (0 <= cand < doc.page_count):
+                        continue
+                    flat = re.sub(r"\s+", " ", page_text(doc, cand))
+                    if norm(title)[:20] in norm(flat):
+                        real = cand
+                        break
+                pg = real
                 key = None
                 low = title.lower()
                 for k, pat in SECTION_PATTERNS:
@@ -618,6 +633,7 @@ def cmd_pinout(doc, args):
         out["hint"] = "共 %d 个引脚，仅返回前 %d；增大 limit 或用 ds_section 取原始章节" % (total, limit)
     if not pins:
         out["fallback"] = True
+        out["page"] = pin["page"] + 1
         out["rendered"] = render(doc, pin["page"], args.get("out_dir", "."), dpi=200)
         out["text"] = page_text(doc, pin["page"])[:2000]
     return out
@@ -657,7 +673,7 @@ def cmd_params(doc, args):
     if not wanted:
         return {"ok": False, "error": "no parameter section found"}
 
-    blocks = []
+    blocks, seen_rows = [], set()
     for sec in wanted:
         for tb in merge_tables(section_tables(doc, sec, items)):
             rows = tb["rows"]
@@ -665,7 +681,7 @@ def cmd_params(doc, args):
             hdr = -1
             for i, r in enumerate(rows[:4]):
                 low = [norm(c).lower() for c in r]
-                if any(re.search(r"^(min|max|typ|nom|最小值|最大值|典型值|单位|unit|value)$", h) for h in low):
+                if any(re.search(r"^(min|max|typ|nom|最小值|最大值|典型值|单位|units?|value)$", h) for h in low):
                     hdr = i
                     break
             if hdr < 0:
@@ -689,6 +705,10 @@ def cmd_params(doc, args):
                     ci["cond"] = j
             parsed = []
             for idx_row, r in enumerate(rows[1:]):
+                row_key = "|".join(norm(c) for c in r) + "@" + str(tb["page"])
+                if row_key in seen_rows:
+                    continue  # 多个章节指向同一张表时去重
+                seen_rows.add(row_key)
                 vals = split_slots(r, ci)
                 order = [k for k in ("min", "typ", "max") if ci.get(k) is not None]
                 sv = dict(zip(order, vals))

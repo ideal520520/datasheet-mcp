@@ -40,6 +40,19 @@
 
 ---
 
+## 2.5 取文优先级（实测）
+
+```
+1. JLCPCB partdetail 页里的厂商官网直链      （tier 0，最快最可信）
+2. LCSC 商品页的 datasheet.lcsc.com 托管 PDF （tier 1）
+3. 立创 atta 托管 PDF                        （tier 2）
+4. JLCPCB OSS                                （tier 3）
+5. Bing 搜到的厂商 PDF 直链                   （tier 5，兜底）
+6. Bing 搜到的立创 /datasheet/ 页里的 atta PDF （tier 5，兜底）
+```
+
+国产芯片（如杰理 AC7006F8）立创详情页常不挂手册，但商城的 `item.szlcsc.com/datasheet/<MPN>/<id>.html` 页会挂，搜索引擎能把这一层翻出来。
+
 ## 3. 架构
 
 ```

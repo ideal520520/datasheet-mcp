@@ -1,6 +1,6 @@
 /** 核心流程：定位 C 编号 -> 取 PDF -> 缓存 -> 抽章节。供 MCP 工具与测试共用。 */
 import fs from "node:fs/promises";
-import { searchJlc, detailPdfs, lcscDatasheetLinks, fetchFirstAvailable } from "./sources.mjs";
+import { searchJlc, detailPdfs, lcscDatasheetLinks, fetchFirstAvailable, webSearchLinks, lcscDatasheetPagePdf } from "./sources.mjs";
 import { normKey, pdfPath, readMeta, writeMeta, sha256, exists, RENDER_DIR } from "./cache.mjs";
 import { runEngine } from "./bridge.mjs";
 import { classify } from "./policy.mjs";
@@ -65,21 +65,38 @@ export async function ensurePdf(ident, opts = {}) {
   }
 
   const [fromJlc, fromLcsc] = await Promise.all([detailPdfs(lcsc), lcscDatasheetLinks(lcsc)]);
-  const links = [...fromJlc, ...fromLcsc].sort((a, b) => a.tier - b.tier);
-  if (!links.length) throw new Error("该元件详情页没有可用 datasheet：" + lcsc);
+  let links = [...fromJlc, ...fromLcsc].sort((a, b) => a.tier - b.tier);
 
   // 型号一致性校验：手册正文必须出现该 MPN（宽松匹配，防止下到同系列其他型号）
   const wantMpn = String(info?.mpn || ident).toUpperCase();
+  // 逐级放松：完整型号 -> 前 10/8/7/6 位。厂商手册常只覆盖系列（如 AC7006F 手册含 AC7006F8）
   const verify = async (p) => {
-    for (const probeText of [wantMpn, wantMpn.slice(0, 8)]) {
-      if (probeText.length < 5) continue;
-      const q = await runEngine("quote", p, { text: probeText });
+    const tries = [...new Set([wantMpn.length, 10, 8, 7, 6])].filter((n) => n >= 6 && n <= wantMpn.length);
+    for (const n of tries) {
+      const q = await runEngine("quote", p, { text: wantMpn.slice(0, n) });
       if (q.found) return true;
     }
     return false;
   };
 
-  const got = await fetchFirstAvailable(links, pdf, verify);
+  let got = null;
+  if (links.length) {
+    try {
+      got = await fetchFirstAvailable(links, pdf, verify);
+    } catch { /* 常规源全失败，走网络兜底 */ }
+  }
+  // 兜底：搜索引擎找厂商 PDF + 立创 datasheet 预览页（国产芯片常见）
+  if (!got || got.verified === false) {
+    const web = await webSearchLinks(wantMpn);
+    const extra = [...web.pdfs.map((url) => ({ url, tier: 5 }))];
+    for (const pg of web.lcscPages) extra.push(...(await lcscDatasheetPagePdf(pg)));
+    if (extra.length) {
+      try {
+        got = await fetchFirstAvailable(extra, pdf, verify);
+      } catch { /* 保持原结果 */ }
+    }
+  }
+  if (!got) throw new Error("未找到可下载的 datasheet：" + (info?.mpn || ident) + "（详情页、立创手册页、网络搜索均失败）");
   const buf = await fs.readFile(pdf);
   const probe = await runEngine("probe", pdf, {});
 

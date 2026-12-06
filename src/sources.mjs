@@ -142,6 +142,43 @@ export async function lcscDatasheetLinks(code) {
 }
 
 /**
+ * 网络兜底：用 Bing 搜 "型号 datasheet"，同时抓厂商 PDF 直链和立创手册页。
+ * 立创详情页常常不挂手册，但商城的 /datasheet/ 页会挂 atta PDF，搜索引擎能把这层找出来。
+ */
+export async function webSearchLinks(mpn) {
+  try {
+    const res = await fetch("https://www.bing.com/search?q=" + encodeURIComponent(mpn + " datasheet"), {
+      headers: { "User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8" },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return { pdfs: [], lcscPages: [] };
+    const html = await res.text();
+    const uniq = (arr) => [...new Set(arr || [])];
+    const pdfs = uniq(html.match(/https?:\/\/[^"'\s<>]+?\.pdf/g)).filter((u) => !/iso|cert|rohs|reach/i.test(u));
+    const lcscPages = uniq(html.match(/https?:\/\/item\.szlcsc\.com\/datasheet\/[^"'\s<>]+/g));
+    return { pdfs: pdfs.slice(0, 5), lcscPages: lcscPages.slice(0, 3) };
+  } catch {
+    return { pdfs: [], lcscPages: [] };
+  }
+}
+
+/** 抓立创商城的 datasheet 预览页，里面内嵌 atta.szlcsc.com 的原厂 PDF */
+export async function lcscDatasheetPagePdf(pageUrl) {
+  try {
+    const res = await fetch(pageUrl, {
+      headers: { "User-Agent": UA, Referer: "https://item.szlcsc.com/" },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const raw = [...new Set(html.match(/https?:\/\/atta\.szlcsc\.com\/[^"'\s<>]+?\.pdf/g) || [])];
+    return raw.slice(0, 2).map((url) => ({ url, tier: 5 }));
+  } catch {
+    return [];
+  }
+}
+
+/**
  * 依次尝试候选链接：下载成功且通过 verify（型号一致性校验）的才算命中。
  * verify 失败时继续试下一个源，避免"下到别的型号的手册"。
  */
