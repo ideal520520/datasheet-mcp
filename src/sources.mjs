@@ -72,16 +72,25 @@ export async function detailPdfs(lcsc) {
 }
 
 /** 下载 PDF 并校验魔数，返回字节数 */
-export async function downloadPdf(url, dest) {
+export async function downloadPdf(url, dest, retries = 2) {
   await fs.mkdir(path.dirname(dest), { recursive: true });
-  const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
-  if (!res.ok) throw new Error("download HTTP " + res.status);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.subarray(0, 4).toString("latin1") !== "%PDF") {
-    throw new Error("not a PDF (content-type=" + res.headers.get("content-type") + ")");
+  let lastErr = null;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
+      if (!res.ok) throw new Error("download HTTP " + res.status);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.subarray(0, 4).toString("latin1") !== "%PDF") {
+        throw new Error("not a PDF (content-type=" + res.headers.get("content-type") + ")");
+      }
+      await fs.writeFile(dest, buf);
+      return buf.length;
+    } catch (e) {
+      lastErr = e;
+      if (i < retries) await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+    }
   }
-  await fs.writeFile(dest, buf);
-  return buf.length;
+  throw lastErr;
 }
 
 /**
