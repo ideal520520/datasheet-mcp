@@ -32,6 +32,8 @@
 | C3 | 无目录小手册 | `ds_pinout('AO3400')` | 无引脚章节时返回渲染图 + 文本 | fallback 生效 |
 | C4 | 中文手册 | `ds_keyparams('TPS5430')` | 中文表头可识别，参数名中文 | 17 条中文参数 |
 | C5 | 手册错配防护 | `ds_fetch('TLV70233')` | 命中正确 MPN 的手册；不匹配则换源 | 命中 C26833 |
+| C6 | 扫描件 OCR | `ds_ocr(ident, page=1)` | `source=ocr` 且中文可读 | 796 字符 / 1.6s |
+| C7 | BOM 自动补全 | `ds_plan([{mpn:'STM32F103C8T6'}])` | 未传 describe 也能识别品类 | category=ic_mcu |
 
 ## D. 数据一致性
 

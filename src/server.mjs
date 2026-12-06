@@ -15,8 +15,38 @@ import { z } from "zod";
 import { searchJlc, easyedaPartInfo } from "./sources.mjs";
 import { ensurePdf, pickKeyParams, runEngine, RENDER_DIR } from "./core.mjs";
 import { planBom } from "./policy.mjs";
+import { normKey } from "./cache.mjs";
 
-const VERSION = "0.3.0";
+/**
+ * BOM 补全：缺 describe 的项去库里查一次（先 JLC 定位 C 编号，再读 EasyEDA 库的结构化描述）。
+ * 最多补 8 项、3 并发，避免拖慢；任何失败都保持原样。
+ */
+async function enrichBom(items, maxItems = 8) {
+  const need = items.filter((i) => !i.describe).slice(0, maxItems);
+  if (!need.length) return items;
+  const found = new Map();
+  const queue = [...need];
+  const worker = async () => {
+    while (queue.length) {
+      const it = queue.shift();
+      try {
+        const res = await searchJlc(it.mpn, 3);
+        const best = res.items.find((x) => normKey(x.mpn) === normKey(it.mpn)) || res.items[0];
+        if (!best) continue;
+        const info = await easyedaPartInfo(best.lcsc);
+        found.set(it.mpn, {
+          describe: info?.description || best.describe || "",
+          lcsc: best.lcsc,
+          package: best.package,
+        });
+      } catch { /* 忽略单个失败 */ }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return items.map((it) => (found.has(it.mpn) ? { ...it, ...found.get(it.mpn) } : it));
+}
+
+const VERSION = "0.3.1";
 const server = new McpServer({ name: "datasheet-mcp", version: VERSION });
 
 const txt = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
@@ -129,6 +159,17 @@ server.tool(
 );
 
 server.tool(
+  "ds_ocr",
+  "对扫描件页面做 OCR（依赖 tesseract；项目内提供安装脚本 scripts/setup-ocr.ps1）。已有文字层的页默认直接用文字层。",
+  { ident: z.string(), page: z.number().int().optional(), pages: z.number().int().optional(), force: z.boolean().optional(), max_chars: z.number().int().optional() },
+  safe(async ({ ident, page, pages, force, max_chars }) => {
+    const { pdf, meta } = await ensurePdf(ident);
+    const r = await runEngine("ocr", pdf, { page, pages, force: !!force, max_chars: max_chars ?? 4000 });
+    return txt({ lcsc: meta.lcsc, ...r });
+  }),
+);
+
+server.tool(
   "ds_quote",
   "校验一段原文是否真的出现在手册指定页。返回 found/page/context，用于证明参数有出处。",
   { ident: z.string(), text: z.string(), page: z.number().int().optional() },
@@ -141,7 +182,7 @@ server.tool(
 
 server.tool(
   "ds_plan",
-  "规划 BOM 的手册核查覆盖：同型号多颗只查一次；通用阻容感默认免查；其余必须取证。",
+  "规划 BOM 的手册核查覆盖：同型号多颗只查一次；缺描述的项会自动去库中补全品类；通用阻容感默认免查；其余必须取证。",
   {
     items: z.array(z.object({
       mpn: z.string(),
@@ -151,7 +192,12 @@ server.tool(
       needs: z.array(z.string()).optional(),
     })),
   },
-  safe(async ({ items }) => txt(planBom(items))),
+  safe(async ({ items }) => {
+    const enriched = await enrichBom(items);
+    const plan = planBom(enriched);
+    plan.enriched = enriched.filter((i) => i.lcsc).length;
+    return txt(plan);
+  }),
 );
 
 const transport = new StdioServerTransport();

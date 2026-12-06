@@ -66,16 +66,60 @@ def open_pdf(path):
     return fitz.open(path)
 
 
-def ocr_available():
-    """检测系统是否装了 tesseract（PyMuPDF 的 OCR 依赖它）。"""
+def tesseract_dir():
+    """定位 tesseract 安装目录（PATH 里没有时，winget 默认装在 Program Files）。"""
     import shutil
-    return shutil.which("tesseract") is not None
+    exe = shutil.which("tesseract")
+    if exe:
+        return os.path.dirname(exe)
+    for cand in (r"C:\Program Files\Tesseract-OCR", r"C:\Program Files (x86)\Tesseract-OCR",
+                 os.environ.get("TESSERACT_DIR", "")):
+        if cand and os.path.isfile(os.path.join(cand, "tesseract.exe")):
+            return cand
+    return None
+
+
+def ocr_available():
+    return tesseract_dir() is not None
+
+
+def tessdata_dir():
+    """找语言包目录。tesseract 在 Windows 下打不开非 ASCII 路径，所以只接受纯英文路径。"""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    cands = [
+        os.environ.get("TESSDATA_PREFIX"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "datasheet-mcp", "tessdata") if os.environ.get("LOCALAPPDATA") else None,
+        os.path.join(root, "cache", "tessdata"),
+    ]
+    d = tesseract_dir()
+    if d:
+        cands.append(os.path.join(d, "tessdata"))
+    for c in cands:
+        if not c or not os.path.isdir(c):
+            continue
+        try:
+            c.encode("ascii")  # 非 ASCII 路径 tesseract 会报 "Error opening data file"
+        except UnicodeEncodeError:
+            continue
+        if os.path.isfile(os.path.join(c, "chi_sim.traineddata")) or os.path.isfile(os.path.join(c, "eng.traineddata")):
+            return c
+    return None
+
+
+def prepare_ocr_env():
+    d = tesseract_dir()
+    if d and d not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+    td = tessdata_dir()
+    if td:
+        os.environ["TESSDATA_PREFIX"] = td
 
 
 def page_text_ocr(page):
     """对扫描件做 OCR；不可用时返回空串。表格结构会丢失，只能取文字。"""
     try:
-        tp = page.get_textpage_ocr(dpi=220, full=True)
+        prepare_ocr_env()
+        tp = page.get_textpage_ocr(dpi=220, full=True, language="chi_sim+eng", tessdata=tessdata_dir())
         return page.get_text("text", textpage=tp) or ""
     except Exception:
         return ""
@@ -537,6 +581,30 @@ def cmd_app(doc, args):
             "note": "典型应用电路仅作参考，元件值需按本设计重算"}
 
 
+def cmd_ocr(doc, args):
+    """对指定页做 OCR；已有文字层的页默认直接用文字层（force=True 可强制 OCR）。"""
+    max_chars = int(args.get("max_chars") or 4000)
+    force = bool(args.get("force"))
+    if args.get("page"):
+        pages = [int(args["page"]) - 1]
+    else:
+        pages = list(range(min(doc.page_count, int(args.get("pages") or 3))))
+    out, total = [], 0
+    for p in pages:
+        if p < 0 or p >= doc.page_count:
+            continue
+        raw = page_text(doc, p)
+        if len(raw.strip()) >= 40 and not force:
+            out.append({"page": p + 1, "source": "text_layer", "chars": len(raw), "text": raw[:max_chars]})
+            total += len(raw)
+            continue
+        t = page_text_ocr(doc.load_page(p))
+        out.append({"page": p + 1, "source": "ocr", "chars": len(t), "text": t[:max_chars]})
+        total += len(t)
+    return {"ok": True, "ocr_available": ocr_available(), "tessdata": tessdata_dir(),
+            "pages": out, "total_chars": total}
+
+
 def cmd_quote(doc, args):
     needle = norm(args.get("text", ""))
     if not needle:
@@ -554,7 +622,8 @@ def cmd_quote(doc, args):
 
 
 COMMANDS = {"probe": cmd_probe, "outline": cmd_outline, "pinout": cmd_pinout,
-            "params": cmd_params, "section": cmd_section, "app": cmd_app, "quote": cmd_quote}
+            "params": cmd_params, "section": cmd_section, "app": cmd_app,
+            "ocr": cmd_ocr, "quote": cmd_quote}
 
 
 def main():

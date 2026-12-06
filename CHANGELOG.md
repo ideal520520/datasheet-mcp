@@ -2,6 +2,18 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.3.1] - 2026-12-06
+
+### Added
+- `ds_ocr`：对扫描件页面做 OCR（tesseract 5.4 + chi_sim），已实测中文识别
+- `scripts/setup-ocr.ps1`：一键安装 tesseract 与中英文语言包
+- `ds_plan` 自动补全：BOM 缺 `describe` 时，先查 JLC 定位 C 编号，再读 EasyEDA 库的结构化描述，最多补 8 项 / 3 并发
+
+### Fixed
+- tesseract 在非 ASCII 路径下报 "Error opening data file"，改为只接受英文路径的语言包目录
+- 中文 `describe`（如"CPU内核:ARM Cortex-M3"）无法被品类识别，补中文关键词
+
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

@@ -42,7 +42,7 @@ child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initia
 const list = await send(2, "tools/list", {});
 console.log("[tools]", (list.result?.tools || []).map((t) => t.name).join(", "));
 
-const call = await send(3, "tools/call", { name: "ds_plan", arguments: { items: [{ mpn: "TPS5430", qty: 2 }, { mpn: "100nF", qty: 10, describe: "Capacitor" }] } });
+const call = await send(3, "tools/call", { name: "ds_plan", arguments: { items: [{ mpn: "STM32F103C8T6", qty: 1 }, { mpn: "100nF", qty: 10, describe: "Capacitor" }] } });
 const text = call.result?.content?.[0]?.text || "";
 console.log("[ds_plan]", text.slice(0, 260).replace(/\n/g, " "));
 

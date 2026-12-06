@@ -20,6 +20,7 @@
 | 反查 | `ds_quote` 校验某段原文是否真在指定页，用于证明"没有编" |
 | 免查规划 | 同型号多颗只查一次；通用阻容感默认不查，除非要求 ESR/漏电流等 |
 | 库信息 | `ds_part_info` 从 EasyEDA 专业版库读取结构化参数描述（如"输出电流:300mA;PSRR:68dB@1kHz"） |
+| 扫描件 | `ds_ocr` 对无文字层的页面做 OCR（tesseract + 中文包），实测中文手册 1.6s / 796 字符 |
 
 ---
 
@@ -80,6 +81,17 @@ python -c "import fitz; print(fitz.__doc__)"   # 需要 PyMuPDF
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `DS_PYTHON` | `python` | Python 解释器路径 |
+| `TESSDATA_PREFIX` | 自动探测 | OCR 语言包目录（必须是纯英文路径） |
+| `EDA_CLI` | `easyeda` | EasyEDA CLI 可执行文件 |
+
+### 可选：OCR（扫描件）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1
+```
+
+脚本会装 tesseract（winget）并把 `eng/osd/chi_sim` 放到 `%LOCALAPPDATA%\datasheet-mcp\tessdata`。
+**注意**：tesseract 在 Windows 上打不开非 ASCII 路径，语言包必须放在英文目录。
 
 ---
 
@@ -146,7 +158,7 @@ python -c "import fitz; print(fitz.__doc__)"   # 需要 PyMuPDF
 
 ## 8. 已知局限
 
-1. **扫描件**：无文字层时 `is_scanned=true`。装了 `tesseract` 会自动对章节做 OCR（只能取文字，表格结构丢失）；没装则退化为渲染图，交多模态模型看图。
+1. **扫描件**：无文字层时 `is_scanned=true`。装了 `tesseract` 可用 `ds_ocr` 取文字（实测中文可识别，但**表格结构会丢**，引脚/参数仍建议看渲染图）；没装则只给渲染图。
 2. **表格合并的边界**：靠"表头指纹 + 列数 + 页邻接"判断续表，若手册续页改了表头措辞，会退回为两张表。
 3. **同名多后缀**：按 MPN 精确缓存，但手册可能只覆盖系列（如 TPS5430/TPS5431 共用一份），参数需按型号行取。
 4. **多封装表**：默认取第一列，需显式传 `package`；封装名拼写差异靠模糊匹配，极端情况会选错列（返回 `package_used` 可核对）。

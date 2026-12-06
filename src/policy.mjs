@@ -11,8 +11,9 @@ export function classify(item = {}) {
   const mpn = String(item.mpn || "").toUpperCase();
 
   if (/amplifier|op-?amp|comparator|运放/.test(d)) return { category: "ic_analog", simple: false };
-  if (/ldo|regulator|converter|buck|boost|dc-dc|charger|pmic/.test(d)) return { category: "ic_power", simple: false };
-  if (/mosfet|transistor|bjt|igbt/.test(d)) return { category: "discrete", simple: false };
+  if (/ldo|regulator|converter|buck|boost|dc-dc|charger|pmic|输出电流|输出电压|纹波抑制|压降/.test(d)) return { category: "ic_power", simple: false };
+  if (/mosfet|transistor|bjt|igbt|沟道|漏源|导通电阻/.test(d)) return { category: "discrete", simple: false };
+  if (/cpu内核|主频|单片机|微控制器|flash容量/.test(d)) return { category: "ic_mcu", simple: false };
   if (/tvs|esd|zener|diode/.test(d)) return { category: "protection", simple: false };
   if (/connector|header|socket|usb|terminal/.test(d)) return { category: "connector", simple: false };
   if (/crystal|oscillator|resonator/.test(d)) return { category: "crystal", simple: false };
