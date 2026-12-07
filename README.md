@@ -228,7 +228,7 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1
 
 | 组件 | 许可证 | 商用 |
 |---|---|---|
-| 本仓库代码 | MIT | ✅ |
+| 本仓库代码 | **GPL-3.0** | ✅（需开源） |
 | **PyMuPDF** | **AGPL-3.0 或 Artifex 商业许可** | ⚠️ 有条件 |
 | @modelcontextprotocol/sdk / zod | MIT | ✅ |
 | tesseract（可选） | Apache-2.0 | ✅ |
