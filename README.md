@@ -222,6 +222,27 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1
 
 ---
 
+## 9.5 许可证与商用（重要）
+
+本仓库代码是 **MIT**，但依赖里有一个关键例外：
+
+| 组件 | 许可证 | 商用 |
+|---|---|---|
+| 本仓库代码 | MIT | ✅ |
+| **PyMuPDF** | **AGPL-3.0 或 Artifex 商业许可** | ⚠️ 有条件 |
+| @modelcontextprotocol/sdk / zod | MIT | ✅ |
+| tesseract（可选） | Apache-2.0 | ✅ |
+
+PyMuPDF 的 AGPL 意味着：
+
+- **分发软件**时必须公开完整源码并以 AGPL 授权；
+- **做成在线服务（SaaS）**时，也要向使用者提供完整源码；
+- 想闭源商用，需要向 Artifex 购买商业许可。
+
+本项目的 `find_tables()` 和页面渲染都依赖 PyMuPDF，换成 pdfplumber 等 MIT 库会明显损失表格抽取质量。
+
+详细对照（含各使用场景判断与替代方案）见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。这是工程整理，不是法律意见，商用前请让法务确认。
+
 ## 10. 验收
 
 逐条可复现的检查表见 [ACCEPTANCE.md](ACCEPTANCE.md)，含环境自检、功能验收、边界场景（跨页表、多封装、无目录小手册、中文手册、手册错配）与数据一致性。
